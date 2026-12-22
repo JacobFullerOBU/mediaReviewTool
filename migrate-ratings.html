@@ -10,12 +10,12 @@
 <div class="max-w-3xl mx-auto">
     <h1 class="text-2xl font-bold text-white mb-2">Rating Migration Tool</h1>
     <p class="text-slate-400 text-sm mb-6">
-        Converts all stored review ratings from the old 1–10 scale to the current 0.5–5 star scale
-        (divides by 2, snapped to the nearest half-star). Safe to preview before applying.
-        Will not run again once the migration marker is set.
+        Converts stored ratings from the old 1–10 scale to the current 0.5–5 star scale.
+        Scans user reviews, media score overrides, and custom media entries.
+        Scan is always safe — apply only after reviewing the preview.
     </p>
 
-    <div class="flex gap-3 mb-6">
+    <div class="flex gap-3 mb-4">
         <button id="scanBtn"
             class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-lg font-semibold transition-colors">
             Scan Firebase
@@ -26,6 +26,7 @@
         </button>
     </div>
 
+    <div id="markerWarning" class="hidden mb-4 p-3 bg-yellow-900/40 border border-yellow-600 rounded-lg text-yellow-300 text-xs"></div>
     <div id="status" class="text-slate-400 text-sm mb-4"></div>
     <div id="results" class="space-y-2 max-h-[60vh] overflow-y-auto"></div>
 </div>
@@ -33,7 +34,6 @@
 <script type="module">
 import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
 import { getDatabase, ref, get, update } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
-import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
 
 const firebaseConfig = {
     apiKey: "AIzaSyAKGL7v8zhVHFsoV_AWwgAshiWmv8v84yA",
@@ -47,10 +47,11 @@ const firebaseConfig = {
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
 const db  = getDatabase(app);
-const auth = getAuth(app);
 
-// Round a /10 rating to the nearest 0.5 on the /5 scale
+// Review ratings: round to nearest half-star on /5 scale
 const snapTo5 = r => Math.min(5, Math.max(0.5, Math.round(r) / 2));
+// TR score overrides: simple halve (preserve decimals)
+const half = v => Math.round((v / 2) * 100) / 100;
 
 function setStatus(msg) { document.getElementById('status').textContent = msg; }
 function clearResults() { document.getElementById('results').innerHTML = ''; }
@@ -61,74 +62,112 @@ function addResult(html) {
 }
 
 let migrationUpdates = {};
-let reviewCount = 0;
+let totalCount = 0;
 
 document.getElementById('scanBtn').addEventListener('click', async () => {
     clearResults();
     migrationUpdates = {};
-    reviewCount = 0;
+    totalCount = 0;
     document.getElementById('applyBtn').classList.add('hidden');
+    document.getElementById('markerWarning').classList.add('hidden');
 
-    // Check if already migrated
+    // Check marker — warn but don't block
     setStatus('Checking migration marker...');
     const markerSnap = await get(ref(db, 'meta/ratingScale'));
     if (markerSnap.exists() && markerSnap.val() === 5) {
-        setStatus('✓ Already migrated — meta/ratingScale is 5. Nothing to do.');
-        return;
+        const warn = document.getElementById('markerWarning');
+        warn.textContent = 'Note: meta/ratingScale is already 5. If ratings still look wrong, there may be override values that need fixing — scan results will show them.';
+        warn.classList.remove('hidden');
     }
 
-    setStatus('Reading all reviews from Firebase...');
+    // --- Scan user reviews ---
+    setStatus('Reading reviews...');
     const reviewsSnap = await get(ref(db, 'reviews'));
-    if (!reviewsSnap.exists()) { setStatus('No reviews found in Firebase.'); return; }
+    let reviewConvert = 0, reviewFine = 0;
 
-    const reviewsData = reviewsSnap.val();
-    let needsMigration = 0, alreadyFine = 0, skipped = 0;
-
-    for (const [mediaId, byId] of Object.entries(reviewsData)) {
-        for (const [reviewId, rev] of Object.entries(byId || {})) {
-            if (typeof rev?.rating !== 'number') { skipped++; continue; }
-
-            if (rev.rating <= 5) {
-                // Already on /5 scale (or close enough)
-                alreadyFine++;
-                continue;
+    if (reviewsSnap.exists()) {
+        for (const [mediaId, byId] of Object.entries(reviewsSnap.val())) {
+            for (const [reviewId, rev] of Object.entries(byId || {})) {
+                if (typeof rev?.rating !== 'number') continue;
+                if (rev.rating <= 5) { reviewFine++; continue; }
+                const newRating = snapTo5(rev.rating);
+                migrationUpdates[`reviews/${mediaId}/${reviewId}/rating`] = newRating;
+                reviewConvert++;
+                totalCount++;
+                addResult(`<div class="bg-slate-800 rounded px-4 py-2 text-xs flex gap-2 items-center">
+                    <span class="text-orange-400 font-bold shrink-0">REVIEW</span>
+                    <span class="text-slate-300 truncate flex-1">${mediaId} / ${reviewId}</span>
+                    <span class="text-slate-500 shrink-0">${rev.rating}/10 → ${newRating}/5</span>
+                </div>`);
             }
+        }
+    }
 
-            // On /10 scale — needs conversion
-            const newRating = snapTo5(rev.rating);
-            migrationUpdates[`reviews/${mediaId}/${reviewId}/rating`] = newRating;
-            needsMigration++;
-            reviewCount++;
+    // --- Scan mediaOverrides trScoreOverride ---
+    setStatus('Reading media overrides...');
+    const overridesSnap = await get(ref(db, 'mediaOverrides'));
+    let overrideConvert = 0, overrideFine = 0;
 
+    if (overridesSnap.exists()) {
+        for (const [id, o] of Object.entries(overridesSnap.val())) {
+            if (typeof o?.trScoreOverride !== 'number') continue;
+            if (o.trScoreOverride <= 5) { overrideFine++; continue; }
+            const newVal = half(o.trScoreOverride);
+            migrationUpdates[`mediaOverrides/${id}/trScoreOverride`] = newVal;
+            overrideConvert++;
+            totalCount++;
             addResult(`<div class="bg-slate-800 rounded px-4 py-2 text-xs flex gap-2 items-center">
-                <span class="text-orange-400 font-bold shrink-0">CONVERT</span>
-                <span class="text-slate-300 truncate">${mediaId} / ${reviewId}</span>
-                <span class="text-slate-500 shrink-0">${rev.rating}/10</span>
-                <span class="text-slate-400 shrink-0">→</span>
-                <span class="text-indigo-400 shrink-0">${newRating}/5</span>
+                <span class="text-purple-400 font-bold shrink-0">TR OVERRIDE</span>
+                <span class="text-slate-300 truncate flex-1">${id}</span>
+                <span class="text-slate-500 shrink-0">${o.trScoreOverride}/10 → ${newVal}/5</span>
             </div>`);
         }
     }
 
-    setStatus(`Scan complete — ${needsMigration} ratings need conversion, ${alreadyFine} already on /5, ${skipped} skipped (no numeric rating).`);
+    // --- Scan customMedia trScoreOverride ---
+    setStatus('Reading custom media...');
+    const customSnap = await get(ref(db, 'customMedia'));
+    let customConvert = 0, customFine = 0;
 
-    if (needsMigration > 0) {
+    if (customSnap.exists()) {
+        for (const [id, o] of Object.entries(customSnap.val())) {
+            if (typeof o?.trScoreOverride !== 'number') continue;
+            if (o.trScoreOverride <= 5) { customFine++; continue; }
+            const newVal = half(o.trScoreOverride);
+            migrationUpdates[`customMedia/${id}/trScoreOverride`] = newVal;
+            customConvert++;
+            totalCount++;
+            addResult(`<div class="bg-slate-800 rounded px-4 py-2 text-xs flex gap-2 items-center">
+                <span class="text-cyan-400 font-bold shrink-0">CUSTOM</span>
+                <span class="text-slate-300 truncate flex-1">${id}</span>
+                <span class="text-slate-500 shrink-0">${o.trScoreOverride}/10 → ${newVal}/5</span>
+            </div>`);
+        }
+    }
+
+    const summary = [
+        `Reviews: ${reviewConvert} to convert, ${reviewFine} already /5`,
+        `TR overrides: ${overrideConvert} to convert, ${overrideFine} already /5`,
+        `Custom media: ${customConvert} to convert, ${customFine} already /5`,
+    ].join(' | ');
+    setStatus(`Scan complete — ${summary}`);
+
+    if (totalCount > 0) {
         document.getElementById('applyBtn').classList.remove('hidden');
     } else {
-        addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400">All ratings are already on the /5 scale.</div>');
+        addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400 font-semibold">All ratings are already on the /5 scale — nothing to migrate.</div>');
     }
 });
 
 document.getElementById('applyBtn').addEventListener('click', async () => {
     if (Object.keys(migrationUpdates).length === 0) return;
 
-    if (!confirm(`Convert ${reviewCount} rating${reviewCount !== 1 ? 's' : ''} from /10 to /5?\n\nThis cannot be undone.`)) return;
+    if (!confirm(`Convert ${totalCount} value${totalCount !== 1 ? 's' : ''} from /10 to /5?\n\nThis cannot be undone.`)) return;
 
     document.getElementById('applyBtn').disabled = true;
     setStatus('Applying migration...');
     clearResults();
 
-    // Apply in chunks of 500 (Firebase multi-path update limit)
     const entries = Object.entries(migrationUpdates);
     for (let i = 0; i < entries.length; i += 500) {
         const chunk = Object.fromEntries(entries.slice(i, i + 500));
@@ -136,13 +175,13 @@ document.getElementById('applyBtn').addEventListener('click', async () => {
         setStatus(`Wrote ${Math.min(i + 500, entries.length)} / ${entries.length}...`);
     }
 
-    // Set migration marker so this tool won't re-run
     await update(ref(db), { 'meta/ratingScale': 5 });
 
-    setStatus(`✓ Done — ${reviewCount} ratings migrated to /5 scale. meta/ratingScale set to 5.`);
-    addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400 font-semibold">Migration complete. You can close this page.</div>');
+    setStatus(`✓ Done — ${totalCount} values migrated to /5 scale. meta/ratingScale set to 5.`);
+    addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400 font-semibold">Migration complete. Refresh the main site to see updated scores.</div>');
     document.getElementById('applyBtn').classList.add('hidden');
     document.getElementById('scanBtn').textContent = 'Re-scan';
+    document.getElementById('scanBtn').disabled = false;
 });
 </script>
 </body>
