@@ -178,6 +178,7 @@ let currentGenreFilter = 'all';
 let currentInTheatresFilter = false;
 let quillEditor = null;
 let musicLoaded = false;
+let hiddenUnreviewedCount = 0;
 
 // Title slugs that appear in more than one category (e.g. "the_housemaid" in both movies + books).
 // The legacy fallback must be blocked for these to prevent a book card from displaying movie reviews.
@@ -1094,11 +1095,19 @@ async function filterCards(category) {
         });
     }
     const sortOption = document.getElementById('sortSelect')?.value || 'rating-desc';
+    hiddenUnreviewedCount = 0;
     if (sortOption.startsWith('rating-')) {
         // Pre-populate the bulk rating cache (single Firebase read) so fetchRatingsForItems
         // can resolve all items from cache instead of making N individual requests.
         await fetchLatestReviewTimesForItems(items);
         await fetchRatingsForItems(items);
+        // Rating sorts only list titles with at least one True Rated review. Searches still show
+        // everything so an unreviewed title can be found and reviewed.
+        if (!searchTerm) {
+            const before = items.length;
+            items = items.filter(item => item.liveAvgRating !== -1);
+            hiddenUnreviewedCount = before - items.length;
+        }
         // Pre-fetch RT/TMDB scores for movies so getTrueRating has all scores before sorting.
         // Skip the API call if a score is already set (e.g. via admin override) to avoid clobbering it.
         const movieItems = items.filter(i => (Array.isArray(i.category) ? i.category[0] : i.category || '').toLowerCase() === 'movies');
@@ -1110,10 +1119,6 @@ async function filterCards(category) {
             if (item.rtScore   == null) item.rtScore   = rt;
             if (item.tmdbScore == null) item.tmdbScore = tmdb;
         }));
-        // Secondary guard: in 'all' tab (no active search), drop items with no actual rating
-        if (isDefaultHome && !searchTerm) {
-            items = items.filter(item => item.liveAvgRating !== -1);
-        }
     } else if (sortOption === 'recent-desc') {
         await fetchLatestReviewTimesForItems(items);
     }
@@ -2072,7 +2077,9 @@ async function renderCards(container, items) {
         const isMusicPending = !musicLoaded && currentFilter === 'music';
         container.innerHTML = isMusicPending
             ? '<div style="padding:32px;text-align:center;color:#888;">Loading music...</div>'
-            : '<div style="padding:32px;text-align:center;color:#888;">No media items found.</div>';
+            : hiddenUnreviewedCount > 0
+                ? '<div style="padding:32px;text-align:center;color:#888;">Nothing here has a True Rated review yet. Rating sorts only show reviewed titles — pick another sort or search to browse everything.</div>'
+                : '<div style="padding:32px;text-align:center;color:#888;">No media items found.</div>';
         return;
     }
 
