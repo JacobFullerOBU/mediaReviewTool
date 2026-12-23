@@ -522,8 +522,18 @@ async function initCards() {
         ...dedupedMovies,
         ...allRaw.filter(i => i.category !== 'movies' && i.category !== 'books'),
         ...dedupedBooks,
-        ...customItems,
     ];
+    // A custom entry for a title that later arrived via the TMDB pull is merged into it, not shown twice.
+    const indexById = new Map(allItems.map((item, i) => [getMediaId(item), i]));
+    for (const custom of customItems) {
+        const i = indexById.get(getMediaId(custom));
+        if (i === undefined) {
+            indexById.set(getMediaId(custom), allItems.length);
+            allItems.push(custom);
+        } else {
+            allItems[i] = { ...allItems[i], ...custom };
+        }
+    }
 
     // Apply admin field overrides (e.g. genre, title) stored in Firebase
     const overrides = overridesRes?.status === 'fulfilled' ? overridesRes.value : {};
