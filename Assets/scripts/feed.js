@@ -6,6 +6,7 @@ import { db } from "./firebase.js";
 import { fetchMovies, fetchTV, fetchBooks } from './main.js';
 import { music } from "./music.js";
 import { games } from "./games.js";
+import { sanitizeReviewHtml, escapeHtml, safeUrl } from "./sanitize.js";
 
 async function getAllMediaMap() {
     try {
@@ -74,20 +75,20 @@ function createFeedCard(review, reviewer, mediaItem) {
     return `
         <div class="explore-card bg-slate-800 rounded-xl overflow-hidden border border-slate-700 transition-all hover:shadow-xl hover:shadow-indigo-500/10 flex flex-col">
             <div class="relative h-48 overflow-hidden">
-                <img class="w-full h-full object-cover" src="${mediaPoster}" alt="${mediaTitle}">
+                <img class="w-full h-full object-cover" src="${escapeHtml(mediaPoster)}" alt="${escapeHtml(mediaTitle)}">
                 <div class="absolute top-2 right-2 bg-black/60 backdrop-blur-md px-2 py-1 rounded-md flex items-center gap-1 text-yellow-400 text-xs">
-                    <i data-lucide="star" class="w-3 h-3 fill-current"></i> ${rating}/5
+                    <i data-lucide="star" class="w-3 h-3 fill-current"></i> ${escapeHtml(rating)}/5
                 </div>
             </div>
             <div class="p-4 flex-1 flex flex-col">
-                <h3 class="text-lg font-bold text-white mb-2 line-clamp-1">${mediaTitle}</h3>
+                <h3 class="text-lg font-bold text-white mb-2 line-clamp-1">${escapeHtml(mediaTitle)}</h3>
                 <div class="flex items-center gap-2 mb-3">
-                    <img src="${reviewer.avatar}" alt="${reviewer.username}" class="w-6 h-6 rounded-full">
-                    <span class="text-sm font-semibold text-slate-300">${reviewer.username}</span>
+                    <img src="${safeUrl(reviewer.avatar)}" alt="${escapeHtml(reviewer.username)}" class="w-6 h-6 rounded-full">
+                    <span class="text-sm font-semibold text-slate-300">${escapeHtml(reviewer.username)}</span>
                 </div>
-                <p class="text-slate-400 text-sm mb-4 flex-1 line-clamp-3">"${review.reviewText}"</p>
+                <p class="text-slate-400 text-sm mb-4 flex-1 line-clamp-3">"${sanitizeReviewHtml(review.reviewText)}"</p>
                 <div class="pt-3 border-t border-slate-700 text-center">
-                    <a href="#" class="read-more-link text-indigo-400 hover:underline text-sm font-semibold" data-media-id="${mediaId}">Read More</a>
+                    <a href="#" class="read-more-link text-indigo-400 hover:underline text-sm font-semibold" data-media-id="${escapeHtml(mediaId)}">Read More</a>
                 </div>
             </div>
         </div>

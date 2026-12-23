@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Email Privacy Cleanup</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-8 font-mono">
+<div class="max-w-3xl mx-auto">
+    <h1 class="text-2xl font-bold text-white mb-2">Email Privacy Cleanup</h1>
+    <p class="text-slate-400 text-sm mb-6">
+        Removes email addresses that older versions of the site stored in public places:
+        the <code>email</code> field on reviewer profiles, and the <code>user</code> field on reviews
+        (replaced with the reviewer's display name). Sign in to the site as an admin first.
+    </p>
+
+    <div class="flex gap-3 mb-4">
+        <button id="scanBtn" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-lg font-semibold">Scan</button>
+        <button id="applyBtn" class="px-5 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-semibold hidden">Remove Emails</button>
+    </div>
+    <div id="status" class="text-slate-400 text-sm mb-4"></div>
+    <div id="results" class="space-y-1 text-xs"></div>
+</div>
+
+<script type="module">
+import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { db, auth } from './Assets/scripts/firebase.js';
+
+const statusEl = document.getElementById('status');
+const results = document.getElementById('results');
+const scanBtn = document.getElementById('scanBtn');
+const applyBtn = document.getElementById('applyBtn');
+let updates = {};
+
+function line(text, cls = 'text-slate-300') {
+    const div = document.createElement('div');
+    div.className = `bg-slate-800 rounded px-3 py-1 ${cls}`;
+    div.textContent = text;
+    results.appendChild(div);
+}
+
+const authReady = new Promise(res => onAuthStateChanged(auth, res));
+
+scanBtn.addEventListener('click', async () => {
+    results.innerHTML = '';
+    updates = {};
+    applyBtn.classList.add('hidden');
+
+    const user = await authReady;
+    if (!user) { statusEl.textContent = 'Not signed in. Sign in on the main site, then reload this page.'; return; }
+
+    statusEl.textContent = 'Reading reviewers and reviews...';
+    const [reviewersSnap, reviewsSnap] = await Promise.all([get(ref(db, 'reviewers')), get(ref(db, 'reviews'))]);
+    const reviewers = reviewersSnap.val() || {};
+    const reviews = reviewsSnap.val() || {};
+
+    let profileCount = 0, reviewCount = 0;
+    for (const [uid, r] of Object.entries(reviewers)) {
+        if (r && r.email != null) {
+            updates[`reviewers/${uid}/email`] = null;
+            profileCount++;
+        }
+    }
+    for (const [mediaId, byId] of Object.entries(reviews)) {
+        for (const [reviewId, rev] of Object.entries(byId || {})) {
+            if (typeof rev?.user === 'string' && rev.user.includes('@')) {
+                const name = reviewers[rev.userId]?.name;
+                updates[`reviews/${mediaId}/${reviewId}/user`] = name && !name.includes('@') ? name : 'Anonymous';
+                reviewCount++;
+            }
+        }
+    }
+
+    line(`Reviewer profiles with a stored email: ${profileCount}`);
+    line(`Reviews showing an email as the author: ${reviewCount}`);
+    statusEl.textContent = 'Scan complete. Email addresses are not displayed here.';
+    if (profileCount + reviewCount > 0) applyBtn.classList.remove('hidden');
+    else line('Nothing to clean up.', 'text-green-400');
+});
+
+applyBtn.addEventListener('click', async () => {
+    const entries = Object.entries(updates);
+    if (!entries.length || !confirm(`Update ${entries.length} fields to remove email addresses?`)) return;
+    applyBtn.disabled = true;
+    try {
+        for (let i = 0; i < entries.length; i += 500) {
+            await update(ref(db), Object.fromEntries(entries.slice(i, i + 500)));
+            statusEl.textContent = `Wrote ${Math.min(i + 500, entries.length)} / ${entries.length}...`;
+        }
+        statusEl.textContent = `Done. ${entries.length} fields updated. Run Scan again to confirm it shows 0.`;
+        applyBtn.classList.add('hidden');
+    } catch (e) {
+        statusEl.textContent = `Failed: ${e.message}. Your Firebase rules may not allow this account to edit other users' data.`;
+    } finally {
+        applyBtn.disabled = false;
+    }
+});
+</script>
+</body>
+</html>

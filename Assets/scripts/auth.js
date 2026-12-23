@@ -2,6 +2,7 @@
 import { auth, db } from "./firebase.js";
 import { ref, set, push, get, remove } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
 import { checkAdminStatus, adminState } from "./admin.js";
+import { publicName } from "./sanitize.js";
 import {
     onAuthStateChanged,
     signInWithEmailAndPassword,
@@ -20,7 +21,11 @@ function initAuth() {
         initModals();
         initAuthForms();
         initAuthButtons();
-        onAuthStateChanged(auth, updateAuthUI);
+        onAuthStateChanged(auth, user => {
+            updateAuthUI(user);
+            // Emails used to be stored in the public reviewers node; remove any leftover copy.
+            if (user) set(ref(db, `reviewers/${user.uid}/email`), null).catch(() => {});
+        });
     });
 
     // Check localStorage for a faster "perceived" login
@@ -244,7 +249,6 @@ async function handleRegister(e) {
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         await set(ref(db, 'reviewers/' + userCredential.user.uid), {
             name: username,
-            email: email,
             createdAt: new Date().toISOString()
         });
         hideModal(document.getElementById('registerModal'));
@@ -265,7 +269,7 @@ async function handleGoogleSignIn() {
         await import("https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js").then(({ ref: dbRef, update }) =>
             update(dbRef(db, 'reviewers/' + user.uid), {
                 name: user.displayName || user.email.split('@')[0],
-                email: user.email,
+                email: null,
                 photoURL: user.photoURL || null,
             })
         );
@@ -386,6 +390,8 @@ async function handleImport(e) {
         const root = document.getElementById('navbar-container')?.dataset.root || './';
         const movieListResp = await fetch(root + 'Assets/Data/movieList.json');
         const movieList = await movieListResp.json();
+        const nameSnap = await get(ref(db, `reviewers/${user.uid}/name`));
+        const reviewerName = publicName(nameSnap.exists() ? nameSnap.val() : user.displayName);
 
         // Build lookup: title (lowercase) → movie, and title+year → movie
         const byTitle = new Map();
@@ -432,7 +438,7 @@ async function handleImport(e) {
                     rating: ratingRaw, // Letterboxd is already 0.5–5 stars
                     spoilers: false,
                     timestamp: date ? new Date(date).toISOString() : new Date().toISOString(),
-                    user: user.email || user.displayName || 'Anonymous',
+                    user: reviewerName,
                     source: 'letterboxd',
                 },
             });

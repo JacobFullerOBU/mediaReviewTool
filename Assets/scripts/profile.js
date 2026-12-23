@@ -5,6 +5,7 @@ import { fetchMovies, fetchTV, fetchBooks } from './main.js';
 import { isValidRating } from './rating.js';
 import { music } from "./music.js";
 import { games } from "./games.js";
+import { sanitizeReviewHtml, escapeHtml, safeUrl } from "./sanitize.js";
 
 const mediaItemCache = {};
 let statsCharts = [];
@@ -63,37 +64,47 @@ function createFeedItem(review, reviewer, mediaItem, isOwner) {
     }
 
     const editButton = isOwner ? `
-        <button class="edit-review-btn absolute top-4 right-4 text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-700 transition-colors opacity-0 group-hover:opacity-100" data-review-id="${review.id}" data-media-id="${review.mediaId}">
+        <button class="edit-review-btn absolute top-4 right-4 text-slate-400 hover:text-white p-2 rounded-full hover:bg-slate-700 transition-colors opacity-0 group-hover:opacity-100" data-review-id="${escapeHtml(review.id)}" data-media-id="${escapeHtml(review.mediaId)}">
             <i data-lucide="edit-2" class="w-4 h-4"></i>
         </button>
     ` : '';
 
+    const name = reviewer.username || '?';
+    const avatarUrl = safeUrl(reviewer.avatar);
+    const openLink = `data-open-media="${escapeHtml(mediaId)}"`;
+
     item.innerHTML = `
         ${editButton}
-        <a href="${movieUrl}" class="w-24 mx-auto sm:mx-0 flex-shrink-0 block" onclick="if(window.showItemDetails){event.preventDefault();openMediaDetails('${mediaId}');}">
-            <img src="${mediaPoster}" alt="${mediaTitle}" class="w-full h-auto rounded-md hover:opacity-80 transition-opacity" onerror="this.onerror=null;this.style.display='none'">
+        <a href="${escapeHtml(movieUrl)}" class="w-24 mx-auto sm:mx-0 flex-shrink-0 block" ${openLink}>
+            <img src="${escapeHtml(mediaPoster)}" alt="${escapeHtml(mediaTitle)}" class="w-full h-auto rounded-md hover:opacity-80 transition-opacity" onerror="this.onerror=null;this.style.display='none'">
         </a>
         <div class="flex-grow text-center sm:text-left">
             <div class="flex items-center justify-center sm:justify-start gap-3 mb-2 flex-wrap">
-                ${reviewer.avatar
-                    ? `<img src="${reviewer.avatar}" alt="${reviewer.username}" class="w-8 h-8 rounded-full object-cover flex-shrink-0" data-name="${reviewer.username}" data-cls="w-8 h-8" data-fs="0.875rem" onerror="_avatarErr(this)">`
-                    : `<div class="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style="background:${avatarBg(reviewer.username)};color:#fff;font-weight:700;font-size:0.875rem;line-height:1;">${(reviewer.username||'?').charAt(0).toUpperCase()}</div>`
+                ${avatarUrl
+                    ? `<img src="${avatarUrl}" alt="${escapeHtml(name)}" class="w-8 h-8 rounded-full object-cover flex-shrink-0" data-name="${escapeHtml(name)}" data-cls="w-8 h-8" data-fs="0.875rem" onerror="_avatarErr(this)">`
+                    : `<div class="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0" style="background:${avatarBg(name)};color:#fff;font-weight:700;font-size:0.875rem;line-height:1;">${escapeHtml(name.charAt(0).toUpperCase())}</div>`
                 }
-                <span class="font-semibold text-white">${reviewer.username}</span>
+                <span class="font-semibold text-white">${escapeHtml(name)}</span>
                 <span class="text-xs text-slate-400">reviewed</span>
-                <a href="${movieUrl}" class="font-semibold text-indigo-400 hover:text-indigo-300 break-all" onclick="if(window.showItemDetails){event.preventDefault();openMediaDetails('${mediaId}');}">
-                    ${mediaTitle}
+                <a href="${escapeHtml(movieUrl)}" class="font-semibold text-indigo-400 hover:text-indigo-300 break-all" ${openLink}>
+                    ${escapeHtml(mediaTitle)}
                 </a>
             </div>
             <div class="flex items-center justify-center sm:justify-start gap-1 mb-3 text-yellow-400">
                 <i data-lucide="star" class="w-4 h-4 fill-current"></i>
-                <span class="font-bold">${review.rating}</span>
+                <span class="font-bold">${escapeHtml(review.rating)}</span>
                 <span class="text-xs text-slate-400 ml-1">/ 5</span>
             </div>
-            <div class="review-body break-words">${review.reviewText}</div>
+            <div class="review-body break-words">${sanitizeReviewHtml(review.reviewText)}</div>
             <p class="text-xs text-slate-500 mt-4">${new Date(review.timestamp).toLocaleString()}</p>
         </div>
     `;
+
+    item.querySelectorAll('[data-open-media]').forEach(a => a.addEventListener('click', e => {
+        if (!window.showItemDetails) return;
+        e.preventDefault();
+        window.openMediaDetails(a.dataset.openMedia);
+    }));
 
     return item;
 }
@@ -112,10 +123,10 @@ function createWatchlistItem(item) {
 
     listItem.innerHTML = `
         <div class="w-12 flex-shrink-0">
-            <img src="${poster}" alt="${item.title}" class="w-full h-auto rounded-md">
+            <img src="${escapeHtml(poster)}" alt="${escapeHtml(item.title)}" class="w-full h-auto rounded-md">
         </div>
         <div class="flex-grow min-w-0">
-            <h4 class="text-white font-semibold truncate">${item.title}</h4>
+            <h4 class="text-white font-semibold truncate">${escapeHtml(item.title)}</h4>
             <div class="flex items-center gap-1.5 mt-0.5">
                 <span class="text-slate-400 text-sm">${item.year || 'N/A'}</span>
                 ${badgeHTML}
@@ -173,7 +184,7 @@ function buildFavoriteSlot(mediaItem, index, isOwner, allMedia, db, reviewerId, 
         const poster = mediaItem.poster || mediaItem.image || '';
         wrapper.className = 'relative group cursor-default';
         wrapper.innerHTML = `
-            <img src="${poster}" alt="${mediaItem.title}"
+            <img src="${escapeHtml(poster)}" alt="${escapeHtml(mediaItem.title)}"
                  class="w-full aspect-[2/3] object-cover rounded-xl border border-slate-700 shadow-lg">
             <div class="absolute inset-0 rounded-xl bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-3 opacity-0 group-hover:opacity-100 transition-opacity">
                 <span class="text-white text-sm font-semibold line-clamp-2 leading-tight">${mediaItem.title}</span>
@@ -253,8 +264,8 @@ function openFavoriteSearch(wrapper, index, isOwner, allMedia, db, reviewerId, m
                 btn.type = 'button';
                 btn.className = 'w-full text-left flex items-center gap-3 px-3 py-2 text-sm text-slate-200 hover:bg-indigo-600 rounded-lg transition-colors';
                 btn.innerHTML = poster
-                    ? `<img src="${poster}" class="w-8 h-11 object-cover rounded flex-shrink-0"><span class="truncate">${item.title}</span>`
-                    : `<span class="truncate">${item.title}</span>`;
+                    ? `<img src="${escapeHtml(poster)}" class="w-8 h-11 object-cover rounded flex-shrink-0"><span class="truncate">${escapeHtml(item.title)}</span>`
+                    : `<span class="truncate">${escapeHtml(item.title)}</span>`;
                 btn.addEventListener('click', async () => {
                     const titleSlug = item.title.trim().replace(/[^a-zA-Z0-9]/g, '_').toLowerCase();
                     const cat = Array.isArray(item.category) ? item.category[0] : (item.category || '');
@@ -472,14 +483,14 @@ function renderStats(reviews, mediaMap) {
         const yr = r.mediaYear || '';
         if (poster) {
             return `<div class="relative group cursor-default">
-                <img src="${poster}" alt="${r.mediaTitle}" class="w-full aspect-[2/3] object-cover rounded-lg border border-slate-600">
+                <img src="${escapeHtml(poster)}" alt="${escapeHtml(r.mediaTitle)}" class="w-full aspect-[2/3] object-cover rounded-lg border border-slate-600">
                 <div class="absolute inset-0 rounded-lg bg-gradient-to-t from-black/80 via-transparent to-transparent flex items-end p-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <span class="text-white text-xs font-semibold leading-tight">${r.mediaTitle}${yr ? ` (${yr})` : ''}</span>
+                    <span class="text-white text-xs font-semibold leading-tight">${escapeHtml(r.mediaTitle)}${yr ? ` (${yr})` : ''}</span>
                 </div>
             </div>`;
         }
         return `<div class="bg-slate-700/50 rounded-lg p-3 flex flex-col justify-center items-center text-center border border-slate-600 aspect-[2/3]">
-            <span class="text-white text-xs font-semibold leading-snug">${r.mediaTitle}</span>
+            <span class="text-white text-xs font-semibold leading-snug">${escapeHtml(r.mediaTitle)}</span>
             ${yr ? `<span class="text-slate-400 text-xs mt-1">${yr}</span>` : ''}
         </div>`;
     }).join('');
@@ -1033,7 +1044,6 @@ async function loadProfile(reviewerId) {
                 console.log("Profile missing in DB, creating default...");
                 reviewerData = {
                     name: currentUser.displayName || currentUser.email.split('@')[0],
-                    email: currentUser.email,
                     bio: "Welcome to my profile!",
                     createdAt: new Date().toISOString()
                 };
@@ -1080,8 +1090,8 @@ async function loadProfile(reviewerId) {
         if (profileInfoContainer) {
             const joinDate = reviewerData.createdAt ? new Date(reviewerData.createdAt).toLocaleDateString() : 'Unknown';
             profileInfoContainer.innerHTML = `
-                <p class="text-sm"><strong>Bio:</strong> ${reviewerData.bio || 'No bio provided.'}</p>
-                <p class="text-sm mt-1"><strong>Favorite Genres:</strong> ${reviewerData.genres || 'N/A'}</p>
+                <p class="text-sm"><strong>Bio:</strong> ${escapeHtml(reviewerData.bio || 'No bio provided.')}</p>
+                <p class="text-sm mt-1"><strong>Favorite Genres:</strong> ${escapeHtml(reviewerData.genres || 'N/A')}</p>
                 <p class="text-xs text-slate-500 mt-2">Joined: ${joinDate}</p>
             `;
         }

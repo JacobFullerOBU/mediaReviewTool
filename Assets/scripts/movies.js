@@ -1,5 +1,6 @@
 import { ref, push, get } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
 import { auth, db } from "./firebase.js";
+import { sanitizeReviewHtml as sanitizeHTML, escapeHtml, publicName } from './sanitize.js';
 
 // Rich Text Editor functionality
 let quillEditor = null;
@@ -26,88 +27,6 @@ function loadQuillJS() {
     });
 }
 
-function sanitizeHTML(html) {
-    const allowedTags = ['b', 'strong', 'i', 'em', 'u', 'p', 'br', 'ul', 'ol', 'li', 'a'];
-    const allowedAttributes = {
-        'a': ['href', 'target']
-    };
-    
-    if (typeof html !== 'string') {
-        return String(html);
-    }
-    
-    // If it looks like plain text (no HTML tags), return as is but escape any HTML
-    if (!html.includes('<')) {
-        return html.replace(/&/g, '&amp;')
-                  .replace(/</g, '&lt;')
-                  .replace(/>/g, '&gt;')
-                  .replace(/"/g, '&quot;')
-                  .replace(/'/g, '&#x27;')
-                  .replace(/\n/g, '<br>');
-    }
-    
-    // Create a temporary div to parse HTML
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
-    
-    function sanitizeNode(node) {
-        if (node.nodeType === Node.TEXT_NODE) {
-            return node.textContent;
-        }
-        
-        if (node.nodeType === Node.ELEMENT_NODE) {
-            const tagName = node.tagName.toLowerCase();
-            
-            if (allowedTags.includes(tagName)) {
-                let result = `<${tagName}`;
-                
-                // Add allowed attributes
-                if (allowedAttributes[tagName]) {
-                    for (const attr of allowedAttributes[tagName]) {
-                        const value = node.getAttribute(attr);
-                        if (value) {
-                            // Sanitize URLs for links
-                            if (attr === 'href' && !value.match(/^https?:\/\/|^mailto:|^\//)) {
-                                continue; // Skip unsafe links
-                            }
-                            result += ` ${attr}="${value.replace(/"/g, '&quot;')}"`;
-                        }
-                    }
-                }
-                
-                result += '>';
-                
-                // Process child nodes
-                for (const child of node.childNodes) {
-                    result += sanitizeNode(child);
-                }
-                
-                result += `</${tagName}>`;
-                return result;
-            } else {
-                // For disallowed tags, just return the text content
-                let result = '';
-                for (const child of node.childNodes) {
-                    result += sanitizeNode(child);
-                }
-                return result;
-            }
-        }
-        
-        return '';
-    }
-    
-    let result = '';
-    for (const child of tempDiv.childNodes) {
-        result += sanitizeNode(child);
-    }
-    
-    return result || html.replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;')
-                        .replace(/"/g, '&quot;')
-                        .replace(/'/g, '&#x27;');
-}
 
 async function fetchMovies() {
     try {
@@ -618,7 +537,7 @@ async function loadReviews(movie) {
                     let ratingDisplay = '';
                     if (rating && rating >= 1 && rating <= 5) {
                         const stars = '⭐'.repeat(rating);
-                        ratingDisplay = `<div style="margin-bottom:4px; font-size:14px;">${stars} (${rating}/5)</div>`;
+                        ratingDisplay = `<div style="margin-bottom:4px; font-size:14px;">${stars} (${escapeHtml(rating)}/5)</div>`;
                     }
                     
                     // Create timestamp display
@@ -627,7 +546,7 @@ async function loadReviews(movie) {
                     return `
                         <div class="review" style="background:#f7f7f7; color:#222; border-radius:8px; padding:12px; margin-bottom:12px; border-left:3px solid #007bff;">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                                <strong style="color:#333;">${user}</strong>
+                                <strong style="color:#333;">${escapeHtml(publicName(user))}</strong>
                                 ${timeDisplay}
                             </div>
                             ${ratingDisplay}

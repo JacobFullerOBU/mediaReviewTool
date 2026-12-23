@@ -3,6 +3,7 @@ import { db } from "./firebase.js";
 import { fetchMovies, fetchTV, fetchBooks } from './main.js';
 import { fetchMusic } from "./music.js";
 import { games } from "./games.js";
+import { sanitizeReviewHtml, escapeHtml, safeUrl, publicName } from "./sanitize.js";
 
 const KNOWN_CATEGORIES = ['movies', 'tv', 'books', 'games', 'music'];
 
@@ -87,16 +88,16 @@ function renderDetails(review, movie, reviewer) {
     document.getElementById('tw-description')?.setAttribute('content', snippet);
     document.getElementById('canonical')?.setAttribute('href', `https://truerated.co/movie.html${window.location.search}`);
     const poster = movie ? (movie.poster || movie.image) : '';
-    const reviewerName = reviewer.name || "Anonymous Critic";
-    const reviewerAvatar = reviewer.avatar || "";
+    const reviewerName = publicName(reviewer.name, "Anonymous Critic");
+    const reviewerAvatar = safeUrl(reviewer.avatar);
     const rating = review.rating || 0;
-    const cleanReviewText = review.reviewText.replace(/style="[^"]*"/gi, '');
+    const cleanReviewText = sanitizeReviewHtml(review.reviewText);
 
     const container = document.getElementById('movie-details-container');
     
     // Set cinematic background theme
     if (poster) {
-        document.body.style.backgroundImage = `linear-gradient(to bottom, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 1)), url('${poster}')`;
+        document.body.style.backgroundImage = `linear-gradient(to bottom, rgba(15, 23, 42, 0.9), rgba(15, 23, 42, 1)), url(${JSON.stringify(poster)})`;
         document.body.style.backgroundSize = 'cover';
         document.body.style.backgroundAttachment = 'fixed';
     }
@@ -116,7 +117,7 @@ function renderDetails(review, movie, reviewer) {
                 
                 <div class="w-full lg:w-1/3 flex-shrink-0 group">
                     <div class="relative">
-                        <img src="${poster}" alt="${title}" 
+                        <img src="${escapeHtml(poster)}" alt="${escapeHtml(title)}" 
                              class="w-full rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.5)] border border-slate-700/50 object-cover z-10 relative">
                         <div class="absolute -inset-1 bg-gradient-to-r from-indigo-500 to-purple-600 rounded-2xl blur opacity-20 group-hover:opacity-40 transition duration-1000"></div>
                     </div>
@@ -125,13 +126,13 @@ function renderDetails(review, movie, reviewer) {
                 <div class="flex-1 w-full">
                     <div class="flex flex-col gap-4 mb-8">
                         <h1 class="text-5xl md:text-7xl font-black text-white leading-tight tracking-tighter">
-                            ${title}
+                            ${escapeHtml(title)}
                         </h1>
                         
                         <div class="flex items-center gap-6">
                             <div class="flex items-center gap-3 bg-indigo-500/10 px-4 py-2 rounded-full border border-indigo-500/30">
                                 <i data-lucide="star" class="w-6 h-6 fill-indigo-500 text-indigo-500"></i>
-                                <span class="text-2xl font-black text-white">${rating}<span class="text-indigo-400/60 text-lg">/5</span></span>
+                                <span class="text-2xl font-black text-white">${escapeHtml(rating)}<span class="text-indigo-400/60 text-lg">/5</span></span>
                             </div>
                             
                             <div class="flex flex-col">
@@ -159,12 +160,12 @@ function renderDetails(review, movie, reviewer) {
                         ${reviewerAvatar ? 
                             `<img src="${reviewerAvatar}" class="w-12 h-12 rounded-full border-2 border-indigo-500 shadow-lg object-cover">` :
                             `<div class="w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-full flex items-center justify-center text-white font-bold shadow-lg text-lg">
-                                ${reviewerName.charAt(0).toUpperCase()}
+                                ${escapeHtml(reviewerName.charAt(0).toUpperCase())}
                             </div>`
                         }
                         <div>
                             <p class="text-xs uppercase tracking-widest text-slate-500 font-bold">Written By</p>
-                            <p class="text-slate-200 font-medium">${reviewerName}</p>
+                            <p class="text-slate-200 font-medium">${escapeHtml(reviewerName)}</p>
                         </div>
                     </div>
                 </div>

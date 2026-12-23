@@ -4,6 +4,7 @@ import { fetchMovies, fetchTV, fetchBooks } from './main.js';
 import { fetchMusic } from "./music.js";
 import { MAX_RATING } from "./rating.js";
 import { games } from "./games.js";
+import { sanitizeReviewHtml, escapeHtml, safeUrl, publicName } from "./sanitize.js";
 
 const db = getDatabase(app);
 let allReviews = [];
@@ -34,44 +35,11 @@ function reviewerAvatarHtml(name, photoUrl) {
     const initial = (name || '?').trim().charAt(0).toUpperCase();
     const bg = avatarBg(name);
     if (!photoUrl) {
-        return `<div class="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0" style="background:${bg};color:#fff;font-weight:700;font-size:0.625rem;line-height:1;">${initial}</div>`;
+        return `<div class="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0" style="background:${bg};color:#fff;font-weight:700;font-size:0.625rem;line-height:1;">${escapeHtml(initial)}</div>`;
     }
-    return `<img src="${escapeHtml(photoUrl)}" alt="${safeName}" class="w-6 h-6 rounded-full object-cover flex-shrink-0" data-name="${safeName}" onerror="_browseAvatarErr(this)">`;
+    return `<img src="${safeUrl(photoUrl)}" alt="${safeName}" class="w-6 h-6 rounded-full object-cover flex-shrink-0" data-name="${safeName}" onerror="_browseAvatarErr(this)">`;
 }
 
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-}
-
-function sanitizeReviewHtml(html) {
-    if (!html) return '';
-    const allowed = new Set(['p', 'br', 'b', 'i', 'u', 'strong', 'em', 'ul', 'ol', 'li', 'a', 'span']);
-    const div = document.createElement('div');
-    div.innerHTML = html;
-    (function clean(node) {
-        Array.from(node.childNodes).forEach(child => {
-            if (child.nodeType === Node.ELEMENT_NODE) {
-                const tag = child.tagName.toLowerCase();
-                if (!allowed.has(tag)) {
-                    child.replaceWith(...child.childNodes);
-                } else {
-                    Array.from(child.attributes).forEach(attr => {
-                        if (attr.name.startsWith('on') || (attr.name === 'href' && /^javascript:/i.test(attr.value))) {
-                            child.removeAttribute(attr.name);
-                        }
-                    });
-                    clean(child);
-                }
-            }
-        });
-    })(div);
-    return div.innerHTML;
-}
 
 document.addEventListener("DOMContentLoaded", async () => {
     await fetchData();
@@ -161,7 +129,7 @@ async function fetchData() {
                             mediaTitle: mediaItem.title,
                             mediaPoster: mediaItem.poster || mediaItem.image,
                             mediaCategory: normCat,
-                            reviewerName: reviewer.name,
+                            reviewerName: publicName(reviewer.name),
                             reviewerAvatar: reviewer.avatar
                         });
                     }

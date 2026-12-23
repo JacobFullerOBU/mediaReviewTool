@@ -1,5 +1,6 @@
 import { fetchMovies, fetchTV, fetchBooks, fetchCustomMedia } from './main.js';
 import { MIN_RATING, MAX_RATING, RATING_STEP, RATING_HINT, isValidRating, formatAvg, fromRT, fromTMDB } from './rating.js';
+import { sanitizeReviewHtml as sanitizeHTML, escapeHtml, publicName } from './sanitize.js';
 
 const TMDB_KEY = 'f50a7cd62fa00a24f29a0e3ebb12c130';
 const OMDB_KEY = '2669280';
@@ -356,77 +357,6 @@ function clearEditor() {
     }
 }
 
-function sanitizeHTML(html) {
-    const allowedTags = ['b', 'strong', 'i', 'em', 'u', 'p', 'br', 'ul', 'ol', 'li', 'a'];
-    const allowedAttributes = {
-        'a': ['href', 'target']
-    };
-    
-    if (typeof html !== 'string') {
-        return String(html);
-    }
-    if (!html.includes('<')) {
-        return html.replace(/&/g, '&amp;')
-                  .replace(/</g, '&lt;')
-                  .replace(/>/g, '&gt;')
-                  .replace(/"/g, '&quot;')
-                  .replace(/'/g, '&#x27;')
-                  .replace(/\n/g, '<br>');
-    }
-    
-    const tempDiv = document.createElement('div');
-    tempDiv.innerHTML = html;
-    function sanitizeNode(node) {
-        if (node.nodeType === Node.TEXT_NODE) {
-            return node.textContent;
-        }
-        if (node.nodeType === Node.ELEMENT_NODE) {
-            const tagName = node.tagName.toLowerCase();
-            
-            if (allowedTags.includes(tagName)) {
-                let result = `<${tagName}`;
-                
-                // Add allowed attributes
-                if (allowedAttributes[tagName]) {
-                    for (const attr of allowedAttributes[tagName]) {
-                        const value = node.getAttribute(attr);
-                        if (value) {
-                            // Sanitize URLs for links
-                            if (attr === 'href' && !value.match(/^https?:\/\/|^mailto:|^\//)) {
-                                continue; // Skip unsafe links
-                            }
-                            result += ` ${attr}="${value.replace(/"/g, '&quot;')}"`;
-                        }
-                    }
-                }
-                result += '>';
-                for (const child of node.childNodes) {
-                    result += sanitizeNode(child);
-                }
-                result += `</${tagName}>`;
-                return result;
-            } else {
-                let result = '';
-                for (const child of node.childNodes) {
-                    result += sanitizeNode(child);
-                }
-                return result;
-            }
-        }
-        return '';
-    }
-    
-    let result = '';
-    for (const child of tempDiv.childNodes) {
-        result += sanitizeNode(child);
-    }
-    
-    return result || html.replace(/&/g, '&amp;')
-                        .replace(/</g, '&lt;')
-                        .replace(/>/g, '&gt;')
-                        .replace(/"/g, '&quot;')
-                        .replace(/'/g, '&#x27;');
-}
 import {
     ref,
     push,
@@ -781,10 +711,6 @@ function renderGenreFilters(category) {
             filterCards(category);
         });
     });
-}
-
-function escapeHtml(str) {
-    return str.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
 function initTabFunctionality() {
@@ -1146,9 +1072,21 @@ async function loadCardsWithItems(items) {
 }
 window.filterCards = filterCards;
 
-function buildReviewsHtml(reviewsData, mediaId) {
+const reviewerNameCache = new Map();
+async function getReviewerNames(uids) {
+    await Promise.all([...new Set(uids)].filter(u => u && !reviewerNameCache.has(u)).map(async uid => {
+        try {
+            const snap = await get(ref(db, `reviewers/${uid}/name`));
+            reviewerNameCache.set(uid, snap.exists() ? snap.val() : null);
+        } catch { reviewerNameCache.set(uid, null); }
+    }));
+    return reviewerNameCache;
+}
+
+async function buildReviewsHtml(reviewsData, mediaId) {
     const entries = Object.entries(reviewsData).sort((a, b) => new Date(b[1].timestamp) - new Date(a[1].timestamp));
     if (!entries.length) return '<div class="mt-8 text-slate-500">No reviews yet.</div>';
+    const names = await getReviewerNames(entries.map(([, r]) => r.userId));
 
     let html = `<h3 class="text-xl font-bold text-white mt-8 mb-4">All Reviews</h3><div class="space-y-4">`;
     html += entries.map(([reviewId, r]) => {
@@ -1182,14 +1120,14 @@ function buildReviewsHtml(reviewsData, mediaId) {
         return `
             <div class="review-block bg-slate-900/50 p-4 rounded-lg border border-slate-700"
                  data-review-id="${reviewId}" data-media-id="${mediaId}"
-                 data-rating="${r.rating}" data-plain-text="${encodeURIComponent(r.text || '')}">
+                 data-rating="${escapeHtml(r.rating)}" data-plain-text="${encodeURIComponent(r.text || '')}">
                 <div class="flex items-center justify-between mb-2">
                     <div class="flex items-center gap-2 text-yellow-400 font-bold">
-                        <i data-lucide="star" class="w-4 h-4 fill-current"></i> ${r.rating}
+                        <i data-lucide="star" class="w-4 h-4 fill-current"></i> ${escapeHtml(r.rating)}
                         ${spoilerTag}
                     </div>
                     <div class="text-right">
-                        <div class="text-slate-400 text-sm">${r.user || 'Anonymous'}</div>
+                        <div class="text-slate-400 text-sm">${escapeHtml(publicName(names.get(r.userId) || r.user))}</div>
                         <span class="text-slate-500 text-xs">${formattedDate}</span>
                     </div>
                 </div>
@@ -1224,7 +1162,7 @@ async function showItemDetails(item) {
             }
         }
         reviewsHtml = snapshot.exists()
-            ? buildReviewsHtml(snapshot.val(), mediaId)
+            ? await buildReviewsHtml(snapshot.val(), mediaId)
             : `<div class="mt-8 text-slate-500">No reviews yet.</div>`;
     } catch (err) {
         reviewsHtml = `<div class="mt-8 text-red-500">Error loading reviews.</div>`;
@@ -1451,7 +1389,7 @@ async function showItemDetails(item) {
             async function refreshReviews() {
                 const snap = await get(ref(db, `reviews/${mediaId}`));
                 reviewsSection.innerHTML = snap.exists()
-                    ? buildReviewsHtml(snap.val(), mediaId)
+                    ? await buildReviewsHtml(snap.val(), mediaId)
                     : '<div class="mt-8 text-slate-500">No reviews yet.</div>';
                 const count  = snap.exists() ? Object.keys(snap.val()).length : 0;
                 const newAvg = snap.exists()
@@ -1836,7 +1774,7 @@ async function showItemDetails(item) {
                 rating: reviewRating,
                 spoilers: containsSpoilers,
                 timestamp: new Date().toISOString(),
-                user: user.email || user.displayName || 'Anonymous',
+                user: publicName((await getReviewerNames([user.uid])).get(user.uid) || user.displayName),
             };
 
             if (existingKey) {
@@ -1856,7 +1794,7 @@ async function showItemDetails(item) {
             const newReviewCount = await getReviewCount(mediaId);
             const reviewsSnapshot = await get(reviewsRef);
             modal.querySelector('#reviewsSection').innerHTML = reviewsSnapshot.exists()
-                ? buildReviewsHtml(reviewsSnapshot.val(), mediaId)
+                ? await buildReviewsHtml(reviewsSnapshot.val(), mediaId)
                 : '<div class="mt-8 text-slate-500">No reviews yet.</div>';
             modal.querySelector('#modalRating').textContent = `★ ${newAvgRating}`;
             modal.querySelector('#modalReviewCount').textContent = newReviewCount;
