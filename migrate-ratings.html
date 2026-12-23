@@ -33,21 +33,12 @@
 </div>
 
 <script type="module">
-import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-app.js";
-import { getDatabase, ref, get, update } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { db, auth } from './Assets/scripts/firebase.js';
 
-const firebaseConfig = {
-    apiKey: "AIzaSyAKGL7v8zhVHFsoV_AWwgAshiWmv8v84yA",
-    authDomain: "mediareviews-3cf32.firebaseapp.com",
-    databaseURL: "https://mediareviews-3cf32-default-rtdb.firebaseio.com/",
-    projectId: "mediareviews-3cf32",
-    storageBucket: "mediareviews-3cf32.appspot.com",
-    messagingSenderId: "324432751049",
-    appId: "1:324432751049:web:37e669334f3480dfc02018"
-};
-
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-const db  = getDatabase(app);
+// Writes need the signed-in admin session; wait for Firebase Auth to restore it.
+const authReady = new Promise(res => onAuthStateChanged(auth, res));
 
 // Date the site switched from the 1–10 scale to 0.5–5 stars (commit dca886d).
 const SCALE_SWITCH_DATE = '2026-10-08';
@@ -170,26 +161,54 @@ document.getElementById('scanBtn').addEventListener('click', async () => {
 document.getElementById('applyBtn').addEventListener('click', async () => {
     if (Object.keys(migrationUpdates).length === 0) return;
 
-    if (!confirm(`Convert ${totalCount} value${totalCount !== 1 ? 's' : ''} from /10 to /5?\n\nThis cannot be undone.`)) return;
-
-    document.getElementById('applyBtn').disabled = true;
-    setStatus('Applying migration...');
-    clearResults();
-
-    const entries = Object.entries(migrationUpdates);
-    for (let i = 0; i < entries.length; i += 500) {
-        const chunk = Object.fromEntries(entries.slice(i, i + 500));
-        await update(ref(db), chunk);
-        setStatus(`Wrote ${Math.min(i + 500, entries.length)} / ${entries.length}...`);
+    const user = await authReady;
+    if (!user) {
+        setStatus('You are not signed in. Sign in on the main site as an admin, then reload this page.');
+        return;
     }
 
-    await update(ref(db), { 'meta/ratingScale': 5 });
+    if (!confirm(`Convert ${totalCount} value${totalCount !== 1 ? 's' : ''} from /10 to /5?\n\nThis cannot be undone.`)) return;
 
-    setStatus(`✓ Done — ${totalCount} values migrated to /5 scale. meta/ratingScale set to 5.`);
-    addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400 font-semibold">Migration complete. Refresh the main site to see updated scores.</div>');
-    document.getElementById('applyBtn').classList.add('hidden');
+    const applyBtn = document.getElementById('applyBtn');
+    applyBtn.disabled = true;
+    setStatus(`Applying migration as ${user.displayName || 'signed-in admin'}...`);
+    clearResults();
+
+    // Group the field updates per record so a record's rating + marker are written together.
+    const groups = {};
+    for (const [path, value] of Object.entries(migrationUpdates)) {
+        const recordPath = path.split('/').slice(0, -1).join('/');
+        (groups[recordPath] ||= {})[path] = value;
+    }
+    const records = Object.entries(groups);
+
+    let written = 0;
+    const denied = [];
+    try {
+        await update(ref(db), migrationUpdates);
+        written = records.length;
+    } catch {
+        // One denied path fails the whole batch; retry record by record to apply what's allowed.
+        for (const [recordPath, fields] of records) {
+            try { await update(ref(db), fields); written++; }
+            catch (e) { denied.push(recordPath); }
+            setStatus(`Writing individually... ${written + denied.length} / ${records.length}`);
+        }
+    }
+
+    if (denied.length === 0) await update(ref(db), { 'meta/ratingScale': 5 }).catch(() => {});
+
+    if (denied.length) {
+        setStatus(`Converted ${written} of ${records.length}. ${denied.length} were blocked by your Firebase security rules.`);
+        addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-red-400">Blocked (your admin account is not allowed to edit these):</div>');
+        denied.forEach(p => addResult(`<div class="bg-slate-800 rounded px-4 py-1 text-xs text-slate-400">${esc(p)}</div>`));
+    } else {
+        setStatus(`✓ Done — ${written} records migrated to the /5 scale.`);
+        addResult('<div class="bg-slate-800 rounded px-4 py-2 text-xs text-green-400 font-semibold">Migration complete. Hard-refresh the main site (Ctrl+Shift+R) to see updated scores.</div>');
+        applyBtn.classList.add('hidden');
+    }
+    applyBtn.disabled = false;
     document.getElementById('scanBtn').textContent = 'Re-scan';
-    document.getElementById('scanBtn').disabled = false;
 });
 </script>
 </body>
