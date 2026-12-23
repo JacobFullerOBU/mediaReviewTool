@@ -2280,6 +2280,9 @@ window.handleImageError = function(img) {
     img.parentElement.appendChild(ph);
 };
 
+// Titles with at least one True Rated review sort ahead of ones scored only by RT/TMDB.
+const hasUserReviews = item => (item.liveAvgRating != null && item.liveAvgRating !== -1) ? 1 : 0;
+
 function getTrueRating(item) {
     if (item.trScoreOverride != null) return parseFloat(item.trScoreOverride);
     const TTL = 7 * 24 * 60 * 60 * 1000;
@@ -2318,12 +2321,13 @@ function sortItems(items, sortOption) {
             sorted.sort((a, b) => (b.title || '').localeCompare(a.title || ''));
             break;
         case 'rating-desc':
-            sorted.sort((a, b) => getTrueRating(b) - getTrueRating(a));
+            sorted.sort((a, b) => (hasUserReviews(b) - hasUserReviews(a)) || (getTrueRating(b) - getTrueRating(a)));
             break;
         case 'rating-asc':
             sorted.sort((a, b) => {
                 const aR = getTrueRating(a), bR = getTrueRating(b);
-                return (aR === -Infinity ? Infinity : aR) - (bR === -Infinity ? Infinity : bR);
+                return (hasUserReviews(b) - hasUserReviews(a)) ||
+                    ((aR === -Infinity ? Infinity : aR) - (bR === -Infinity ? Infinity : bR));
             });
             break;
         case 'recent-desc':
