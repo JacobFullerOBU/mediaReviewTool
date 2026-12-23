@@ -32,6 +32,55 @@ function updateTrueRated(item, cardId) {
     el.style.color = 'var(--tr-yellow)';
 }
 
+// Breakdown of how the TR score is built: each available source is put on the 5-point scale and averaged.
+function trBreakdownHtml({ community, reviewCount, rt, tmdb, override, loading }) {
+    const parts = [];
+    const row = (label, raw, onFive, note) => `
+        <div class="flex items-center justify-between gap-4 py-2 border-b border-slate-700/60 last:border-0">
+            <div>
+                <div class="text-sm text-slate-200">${label}</div>
+                <div class="text-xs text-slate-500">${note}</div>
+            </div>
+            <div class="text-right shrink-0">
+                <div class="text-sm font-semibold text-white">${raw}</div>
+                <div class="text-xs ${onFive == null ? 'text-slate-500' : 'text-yellow-400'}">${onFive == null ? 'not included' : `${formatAvg(onFive)} / 5`}</div>
+            </div>
+        </div>`;
+
+    const hasCommunity = community != null && !isNaN(community);
+    if (hasCommunity) parts.push(community);
+    const usersRow = row('True Rated users', hasCommunity ? `★ ${formatAvg(community)}` : 'No reviews yet', hasCommunity ? community : null,
+        hasCommunity ? `Average of ${reviewCount} review${reviewCount === 1 ? '' : 's'}` : 'Average of site reviews');
+
+    const rtNum = rt != null ? parseInt(rt) : NaN;
+    const rtFive = !isNaN(rtNum) ? fromRT(rtNum) : null;
+    if (rtFive != null) parts.push(rtFive);
+    const rtRow = row('Rotten Tomatoes', rtFive != null ? `${rtNum}%` : (loading ? 'Loading…' : 'Not available'), rtFive, 'Tomatometer ÷ 20');
+
+    const tmdbNum = tmdb != null ? parseFloat(tmdb) : NaN;
+    const tmdbFive = !isNaN(tmdbNum) ? fromTMDB(tmdbNum) : null;
+    if (tmdbFive != null) parts.push(tmdbFive);
+    const tmdbRow = row('TMDB', tmdbFive != null ? `${tmdbNum.toFixed(1)} / 10` : (loading ? 'Loading…' : 'Not available'), tmdbFive, 'User score ÷ 2');
+
+    const calculated = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
+    const formula = parts.length > 1
+        ? `(${parts.map(formatAvg).join(' + ')}) ÷ ${parts.length}`
+        : parts.length === 1 ? 'Only one source available' : 'No scores available yet';
+    const final = override != null ? parseFloat(override) : calculated;
+
+    return `
+        <div class="flex items-center justify-between mb-2">
+            <h4 class="text-sm font-bold text-white uppercase tracking-wide">True Rating breakdown</h4>
+            <span class="text-lg font-mono font-bold" style="color: var(--tr-yellow)">TR ${final != null ? formatAvg(final) : '—'}</span>
+        </div>
+        ${usersRow}${rtRow}${tmdbRow}
+        <div class="mt-2 text-xs text-slate-400">
+            ${override != null
+                ? `Set manually by an admin to <strong class="text-slate-200">${formatAvg(override)}</strong>${calculated != null ? ` (calculated score would be ${formatAvg(calculated)})` : ''}.`
+                : `${formula}${calculated != null && parts.length > 1 ? ` = <strong class="text-slate-200">${formatAvg(calculated)}</strong>` : ''}`}
+        </div>`;
+}
+
 async function fetchTMDBScore(item) {
     const cacheKey = `tmdb_score_${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.year || ''}`;
     const cached = localStorage.getItem(cacheKey);
@@ -1232,6 +1281,7 @@ async function showItemDetails(item) {
                             <span id="modalReviewCount" class="font-bold text-white ml-1">${reviewCount}</span>
                         </div>
                     </div>
+                    <div id="trBreakdown" class="bg-slate-900/50 p-4 rounded-lg mb-6 border border-slate-700/60"></div>
                     <div class="flex flex-wrap items-center gap-3">
                         <button class="btn-primary bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded-lg transition-colors" id="writeReviewBtn">Write a Review</button>
                         <button class="btn-secondary border border-slate-600 hover:bg-slate-700 text-slate-300 font-bold py-2 px-4 rounded-lg transition-colors" id="addToFavoritesBtn">Add to Favorites</button>
@@ -1379,6 +1429,32 @@ async function showItemDetails(item) {
     document.body.style.overflow = 'hidden';
     lucide.createIcons();
 
+    const isMovie = (Array.isArray(displayItem.category) ? displayItem.category[0] : displayItem.category || '').toLowerCase() === 'movies';
+    const trState = {
+        community: avgRating === 'N/A' ? null : parseFloat(avgRating),
+        reviewCount,
+        rt: displayItem.rtScore ?? null,
+        tmdb: displayItem.tmdbScore ?? null,
+        override: displayItem.trScoreOverride ?? null,
+        loading: isMovie && (displayItem.rtScore == null || displayItem.tmdbScore == null),
+    };
+    const renderTrBreakdown = () => {
+        const el = modal.querySelector('#trBreakdown');
+        if (el) el.innerHTML = trBreakdownHtml(trState);
+    };
+    renderTrBreakdown();
+    if (trState.loading) {
+        Promise.all([
+            trState.rt   == null ? fetchRTScore(displayItem)   : trState.rt,
+            trState.tmdb == null ? fetchTMDBScore(displayItem) : trState.tmdb,
+        ]).then(([rt, tmdb]) => {
+            trState.rt = rt;
+            trState.tmdb = tmdb;
+            if (item.rtScore == null && rt != null) item.rtScore = rt;
+            if (item.tmdbScore == null && tmdb != null) item.tmdbScore = tmdb;
+        }).catch(() => {}).finally(() => { trState.loading = false; renderTrBreakdown(); });
+    }
+
     // Spoiler toggles: reveal/hide spoiler content when checkbox is unchecked/checked
     modal.querySelector('#reviewsSection').addEventListener('change', (e) => {
         const toggle = e.target.closest('.spoiler-toggle');
@@ -1407,6 +1483,9 @@ async function showItemDetails(item) {
                     : 'N/A';
                 modal.querySelector('#modalReviewCount').textContent = count;
                 modal.querySelector('#modalRating').textContent = `★ ${newAvg}`;
+                trState.community = newAvg === 'N/A' ? null : parseFloat(newAvg);
+                trState.reviewCount = count;
+                renderTrBreakdown();
                 lucide.createIcons();
             }
 
@@ -1524,6 +1603,10 @@ async function showItemDetails(item) {
                 console.log('[AdminSave] Firebase write complete');
                 // Merge into displayItem so re-opens reflect changes
                 Object.assign(displayItem, fields);
+                if ('rtScore' in fields) trState.rt = fields.rtScore;
+                if ('tmdbScore' in fields) trState.tmdb = fields.tmdbScore;
+                if ('trScoreOverride' in fields) trState.override = fields.trScoreOverride;
+                renderTrBreakdown();
                 // Update visible modal elements
                 modal.querySelector('#modalTitle').textContent = fields.title || '';
                 modal.querySelector('#modalYear').innerHTML    = fields.year ? `<strong>Year:</strong> ${fields.year}` : '';
@@ -1808,6 +1891,9 @@ async function showItemDetails(item) {
                 : '<div class="mt-8 text-slate-500">No reviews yet.</div>';
             modal.querySelector('#modalRating').textContent = `★ ${newAvgRating}`;
             modal.querySelector('#modalReviewCount').textContent = newReviewCount;
+            trState.community = newAvgRating === 'N/A' ? null : parseFloat(newAvgRating);
+            trState.reviewCount = newReviewCount;
+            renderTrBreakdown();
             lucide.createIcons();
 
             // Clear the rich text editor and form
