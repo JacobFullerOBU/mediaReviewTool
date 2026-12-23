@@ -207,6 +207,13 @@
                         </h3>
                         <p class="text-slate-400 text-xs">Remove email addresses older versions of the site stored in public reviewer profiles and reviews.</p>
                     </a>
+                    <a href="tmdb-score-cleanup.html" class="block bg-slate-800 rounded-xl border border-slate-700 p-6 hover:border-indigo-500 transition-colors">
+                        <h3 class="text-white font-semibold mb-1 flex items-center gap-2">
+                            <i data-lucide="filter" class="w-4 h-4 text-indigo-400"></i>
+                            TMDB Score Cleanup
+                        </h3>
+                        <p class="text-slate-400 text-xs">Remove TMDB scores based on too few votes (e.g. a 10/10 from one person) so unreviewed movies don't show a fake 5.0.</p>
+                    </a>
                 </div>
             </div>
 
@@ -285,7 +292,7 @@
         import { auth, db } from './Assets/scripts/firebase.js';
         import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js';
         import { ref, get } from 'https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js';
-        import { isValidRating } from './Assets/scripts/rating.js';
+        import { isValidRating, reliableTmdbScore } from './Assets/scripts/rating.js';
         import { checkAdminStatus, deleteReview, editReview, deleteUserAccount, saveCustomMedia, getCustomMedia, deleteCustomMedia, getHiddenMedia } from './Assets/scripts/admin.js';
 
         const loadingEl  = document.getElementById('admin-loading');
@@ -776,7 +783,8 @@
                         genre: det.genres?.map(g => g.name).join(', ') || '',
                         director: det.credits?.crew?.find(c => c.job === 'Director')?.name || '',
                         actors: det.credits?.cast?.slice(0, 5).map(a => a.name).join('\n') || '',
-                        tmdbScore: det.vote_average ? parseFloat(det.vote_average.toFixed(1)) : null,
+                        tmdbScore: reliableTmdbScore(det.vote_average, det.vote_count),
+                        tmdbVotes: det.vote_count ?? 0,
                         category: 'movies',
                         releaseDate: det.release_date || '',
                     };
@@ -849,7 +857,7 @@
                     const genres   = det.genres?.map(g => g.name).join(', ') || '';
                     const year     = (hit.release_date || '').split('-')[0];
                     const poster   = hit.poster_path ? `https://image.tmdb.org/t/p/w500${hit.poster_path}` : '';
-                    const score    = hit.vote_average ? parseFloat(hit.vote_average.toFixed(1)) : null;
+                    const score    = reliableTmdbScore(hit.vote_average, hit.vote_count);
 
                     const movieData = {
                         tmdb_id: hit.id,
@@ -861,6 +869,7 @@
                         director,
                         actors,
                         tmdbScore: score,
+                        tmdbVotes: hit.vote_count ?? 0,
                         category: 'movies',
                         releaseDate: hit.release_date || '',
                     };

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>TMDB Score Cleanup</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen p-8 font-mono">
+<div class="max-w-3xl mx-auto">
+    <a href="admin.html" class="inline-block text-sm text-indigo-400 hover:text-indigo-300 mb-4">&larr; Admin Dashboard</a>
+    <h1 class="text-2xl font-bold text-white mb-2">TMDB Score Cleanup</h1>
+    <p class="text-slate-400 text-sm mb-6">
+        Rechecks TMDB's vote count for every stored movie score. Scores from too few votes
+        (often a perfect 10 from one person) are removed so they no longer count toward the True Rating.
+        Scan only reads data; nothing changes until you click Apply.
+    </p>
+
+    <div class="flex gap-3 mb-4">
+        <button id="scanBtn" class="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-lg font-semibold">Scan</button>
+        <button id="applyBtn" class="px-5 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-semibold hidden">Apply</button>
+    </div>
+    <div id="status" class="text-slate-400 text-sm mb-4"></div>
+    <div id="results" class="space-y-1 text-xs max-h-[60vh] overflow-y-auto"></div>
+</div>
+
+<script type="module">
+import { ref, get, update } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-database.js";
+import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.0.0/firebase-auth.js";
+import { db, auth } from './Assets/scripts/firebase.js';
+import { MIN_TMDB_VOTES, reliableTmdbScore } from './Assets/scripts/rating.js';
+
+const TMDB_KEY = 'f50a7cd62fa00a24f29a0e3ebb12c130';
+const authReady = new Promise(res => onAuthStateChanged(auth, res));
+const statusEl = document.getElementById('status');
+const results = document.getElementById('results');
+const scanBtn = document.getElementById('scanBtn');
+const applyBtn = document.getElementById('applyBtn');
+let updates = {};
+let removeCount = 0;
+
+function line(text, cls = 'text-slate-300') {
+    const div = document.createElement('div');
+    div.className = `bg-slate-800 rounded px-3 py-1 ${cls}`;
+    div.textContent = text;
+    results.appendChild(div);
+}
+
+async function voteCount(tmdbId) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await fetch(`https://api.themoviedb.org/3/movie/${encodeURIComponent(tmdbId)}?api_key=${TMDB_KEY}`);
+        if (res.status === 429) { await new Promise(r => setTimeout(r, 1500)); continue; }
+        if (res.status === 404) return { votes: 0, average: null }; // removed from TMDB: nothing to trust
+        if (!res.ok) return null;
+        const d = await res.json();
+        return { votes: d.vote_count ?? 0, average: d.vote_average };
+    }
+    return null;
+}
+
+scanBtn.addEventListener('click', async () => {
+    results.innerHTML = '';
+    updates = {};
+    removeCount = 0;
+    applyBtn.classList.add('hidden');
+    scanBtn.disabled = true;
+
+    statusEl.textContent = 'Reading movies...';
+    const snap = await get(ref(db, 'tmdb_movies'));
+    const movies = Object.entries(snap.val() || {}).filter(([, m]) => m?.tmdbScore != null && m.tmdb_id);
+
+    let done = 0, kept = 0, failed = 0;
+    const queue = [...movies];
+    const worker = async () => {
+        while (queue.length) {
+            const [key, m] = queue.shift();
+            const info = await voteCount(m.tmdb_id).catch(() => null);
+            done++;
+            if (!info) { failed++; }
+            else {
+                const score = reliableTmdbScore(info.average, info.votes);
+                updates[`tmdb_movies/${key}/tmdbVotes`] = info.votes;
+                updates[`tmdb_movies/${key}/tmdbScore`] = score;
+                if (score == null) {
+                    removeCount++;
+                    line(`${m.title} (${m.year || '?'}) — ${m.tmdbScore}/10 from ${info.votes} vote${info.votes === 1 ? '' : 's'} → removed`, 'text-orange-300');
+                } else kept++;
+            }
+            if (done % 25 === 0 || done === movies.length) statusEl.textContent = `Checked ${done} / ${movies.length}...`;
+        }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+
+    statusEl.textContent = `Scan complete — ${removeCount} scores have fewer than ${MIN_TMDB_VOTES} votes and will be removed, ${kept} kept` +
+        (failed ? `, ${failed} could not be checked (left unchanged)` : '') + '.';
+    if (Object.keys(updates).length) applyBtn.classList.remove('hidden');
+    scanBtn.disabled = false;
+});
+
+applyBtn.addEventListener('click', async () => {
+    const user = await authReady;
+    if (!user) { statusEl.textContent = 'You are not signed in. Sign in on the main site as an admin, then reload this page.'; return; }
+    if (!confirm(`Remove ${removeCount} low-vote TMDB scores and record vote counts for the rest?`)) return;
+
+    applyBtn.disabled = true;
+    const entries = Object.entries(updates);
+    try {
+        for (let i = 0; i < entries.length; i += 500) {
+            await update(ref(db), Object.fromEntries(entries.slice(i, i + 500)));
+            statusEl.textContent = `Wrote ${Math.min(i + 500, entries.length)} / ${entries.length}...`;
+        }
+        statusEl.textContent = `✓ Done — ${removeCount} low-vote scores removed. Hard-refresh the main site (Ctrl+Shift+R).`;
+        applyBtn.classList.add('hidden');
+    } catch (e) {
+        statusEl.textContent = `Failed: ${e.message}. Your Firebase rules may not allow this account to edit movie data.`;
+    } finally {
+        applyBtn.disabled = false;
+    }
+});
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 import { fetchMovies, fetchTV, fetchBooks, fetchCustomMedia } from './main.js';
-import { MIN_RATING, MAX_RATING, RATING_STEP, RATING_HINT, isValidRating, formatAvg, fromRT, fromTMDB } from './rating.js';
+import { MIN_RATING, MAX_RATING, RATING_STEP, RATING_HINT, isValidRating, formatAvg, fromRT, fromTMDB, reliableTmdbScore, MIN_TMDB_VOTES } from './rating.js';
 import { sanitizeReviewHtml as sanitizeHTML, escapeHtml, publicName } from './sanitize.js';
 
 const TMDB_KEY = 'f50a7cd62fa00a24f29a0e3ebb12c130';
@@ -21,7 +21,7 @@ function updateTrueRated(item, cardId) {
     if (item.rtScore != null) scores.push(fromRT(item.rtScore));
     if (item.tmdbScore != null) scores.push(fromTMDB(item.tmdbScore));
     if (scores.length === 0) {
-        el.textContent = 'TR —';
+        el.textContent = 'TR N/A';
         el.className = 'text-xs font-mono text-slate-500';
         el.style.color = '';
         return;
@@ -33,7 +33,7 @@ function updateTrueRated(item, cardId) {
 }
 
 // Breakdown of how the TR score is built: each available source is put on the 5-point scale and averaged.
-function trBreakdownHtml({ community, reviewCount, rt, tmdb, override, loading }) {
+function trBreakdownHtml({ community, reviewCount, rt, tmdb, tmdbVotes, override, loading }) {
     const parts = [];
     const row = (label, raw, onFive, note) => `
         <div class="flex items-center justify-between gap-4 py-2 border-b border-slate-700/60 last:border-0">
@@ -60,7 +60,7 @@ function trBreakdownHtml({ community, reviewCount, rt, tmdb, override, loading }
     const tmdbNum = tmdb != null ? parseFloat(tmdb) : NaN;
     const tmdbFive = !isNaN(tmdbNum) ? fromTMDB(tmdbNum) : null;
     if (tmdbFive != null) parts.push(tmdbFive);
-    const tmdbRow = row('TMDB', tmdbFive != null ? `${tmdbNum.toFixed(1)} / 10` : (loading ? 'Loading…' : 'Not available'), tmdbFive, 'User score ÷ 2');
+    const tmdbRow = row('TMDB', tmdbFive != null ? `${tmdbNum.toFixed(1)} / 10` : (loading ? 'Loading…' : tmdbVotes != null && tmdbVotes < MIN_TMDB_VOTES ? `Only ${tmdbVotes} vote${tmdbVotes === 1 ? '' : 's'}` : 'Not available'), tmdbFive, `User score ÷ 2 (needs ${MIN_TMDB_VOTES}+ votes)`);
 
     const calculated = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : null;
     const formula = parts.length > 1
@@ -71,7 +71,7 @@ function trBreakdownHtml({ community, reviewCount, rt, tmdb, override, loading }
     return `
         <div class="flex items-center justify-between mb-2">
             <h4 class="text-sm font-bold text-white uppercase tracking-wide">True Rating breakdown</h4>
-            <span class="text-lg font-mono font-bold" style="color: var(--tr-yellow)">TR ${final != null ? formatAvg(final) : '—'}</span>
+            <span class="text-lg font-mono font-bold" style="color: var(--tr-yellow)">TR ${final != null ? formatAvg(final) : 'N/A'}</span>
         </div>
         ${usersRow}${rtRow}${tmdbRow}
         <div class="mt-2 text-xs text-slate-400">
@@ -82,7 +82,7 @@ function trBreakdownHtml({ community, reviewCount, rt, tmdb, override, loading }
 }
 
 async function fetchTMDBScore(item) {
-    const cacheKey = `tmdb_score_${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.year || ''}`;
+    const cacheKey = `tmdb_score2_${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.year || ''}`;
     const cached = localStorage.getItem(cacheKey);
     if (cached) {
         const { score, ts } = JSON.parse(cached);
@@ -92,7 +92,8 @@ async function fetchTMDBScore(item) {
         const params = new URLSearchParams({ api_key: TMDB_KEY, query: item.title, language: 'en-US' });
         if (item.year) params.set('year', item.year);
         const data = await fetch(`https://api.themoviedb.org/3/search/movie?${params}`).then(r => r.json());
-        const score = data.results?.[0]?.vote_average ?? null;
+        const hit = data.results?.[0];
+        const score = hit ? reliableTmdbScore(hit.vote_average, hit.vote_count) : null;
         localStorage.setItem(cacheKey, JSON.stringify({ score, ts: Date.now() }));
         return score;
     } catch (e) {
@@ -1104,7 +1105,7 @@ async function filterCards(category) {
         await Promise.all(movieItems.map(async item => {
             const [rt, tmdb] = await Promise.all([
                 item.rtScore   == null ? fetchRTScore(item)   : Promise.resolve(null),
-                item.tmdbScore == null ? fetchTMDBScore(item) : Promise.resolve(null),
+                item.tmdbScore == null && item.tmdbVotes == null ? fetchTMDBScore(item) : Promise.resolve(null),
             ]);
             if (item.rtScore   == null) item.rtScore   = rt;
             if (item.tmdbScore == null) item.tmdbScore = tmdb;
@@ -1435,8 +1436,9 @@ async function showItemDetails(item) {
         reviewCount,
         rt: displayItem.rtScore ?? null,
         tmdb: displayItem.tmdbScore ?? null,
+        tmdbVotes: displayItem.tmdbVotes ?? null,
         override: displayItem.trScoreOverride ?? null,
-        loading: isMovie && (displayItem.rtScore == null || displayItem.tmdbScore == null),
+        loading: isMovie && (displayItem.rtScore == null || (displayItem.tmdbScore == null && displayItem.tmdbVotes == null)),
     };
     const renderTrBreakdown = () => {
         const el = modal.querySelector('#trBreakdown');
@@ -1446,7 +1448,7 @@ async function showItemDetails(item) {
     if (trState.loading) {
         Promise.all([
             trState.rt   == null ? fetchRTScore(displayItem)   : trState.rt,
-            trState.tmdb == null ? fetchTMDBScore(displayItem) : trState.tmdb,
+            trState.tmdb == null && displayItem.tmdbVotes == null ? fetchTMDBScore(displayItem) : trState.tmdb,
         ]).then(([rt, tmdb]) => {
             trState.rt = rt;
             trState.tmdb = tmdb;
@@ -2211,7 +2213,7 @@ async function renderCards(container, items) {
             const cId = item.id || (item.title ? item.title.trim().replace(/[^a-zA-Z0-9]/g, '_').toLowerCase() : '');
             if (iCat === 'movies') {
                 const needsRt   = item.rtScore   == null;
-                const needsTmdb = item.tmdbScore == null;
+                const needsTmdb = item.tmdbScore == null && item.tmdbVotes == null;
                 if (!needsRt || !needsTmdb) console.log('[Render]', cId, 'rt:', item.rtScore, 'tmdb:', item.tmdbScore, '(skipping API)');
                 const [score, tmdbScore] = await Promise.all([
                     needsRt   ? fetchRTScore(item)   : Promise.resolve(null),
@@ -2289,7 +2291,7 @@ function getTrueRating(item) {
     })();
     if (rtRaw != null) scores.push(fromRT(rtRaw));
     const tmdbRaw = item.tmdbScore ?? (() => {
-        const key = `tmdb_score_${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.year || ''}`;
+        const key = `tmdb_score2_${(item.title || '').toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.year || ''}`;
         try { const { score, ts } = JSON.parse(localStorage.getItem(key)); return Date.now() - ts < TTL ? score : null; } catch { return null; }
     })();
     if (tmdbRaw != null) scores.push(fromTMDB(tmdbRaw));

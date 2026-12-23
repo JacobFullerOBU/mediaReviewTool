@@ -24,6 +24,12 @@ export function starString(v) {
     return '★'.repeat(full) + (v - full >= 0.5 ? '½' : '');
 }
 
+// TMDB averages from a handful of votes (often a perfect 10 from one person) aren't meaningful.
+export const MIN_TMDB_VOTES = 50;
+export function reliableTmdbScore(voteAverage, voteCount) {
+    return voteAverage && voteCount >= MIN_TMDB_VOTES ? parseFloat(Number(voteAverage).toFixed(1)) : null;
+}
+
 // External scores onto the 5-point scale
 export const fromRT   = pct  => parseInt(pct) / 20;   // Rotten Tomatoes 0–100
 export const fromTMDB = (v)  => parseFloat(v) / 2;    // TMDB 0–10
