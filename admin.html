@@ -66,6 +66,9 @@
                 <button class="admin-tab px-5 py-2.5 text-sm font-medium rounded-t-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors" data-tab="import">
                     Import
                 </button>
+                <button class="admin-tab px-5 py-2.5 text-sm font-medium rounded-t-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors" data-tab="tools">
+                    Tools
+                </button>
             </div>
 
             <!-- Reviews Tab -->
@@ -184,6 +187,26 @@
             <div id="tab-users" class="admin-tab-content hidden">
                 <div id="users-list" class="space-y-3">
                     <p class="text-slate-500 text-sm">Loading users...</p>
+                </div>
+            </div>
+
+            <!-- Tools Tab -->
+            <div id="tab-tools" class="admin-tab-content hidden">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <a href="migrate-ratings.html" class="block bg-slate-800 rounded-xl border border-slate-700 p-6 hover:border-indigo-500 transition-colors">
+                        <h3 class="text-white font-semibold mb-1 flex items-center gap-2">
+                            <i data-lucide="star" class="w-4 h-4 text-indigo-400"></i>
+                            Migrate Ratings to 5 Stars
+                        </h3>
+                        <p class="text-slate-400 text-xs">Convert reviews and TR score overrides still stored on the old 1–10 scale. Scan shows a preview first; nothing changes until you click Apply.</p>
+                    </a>
+                    <a href="privacy-cleanup.html" class="block bg-slate-800 rounded-xl border border-slate-700 p-6 hover:border-indigo-500 transition-colors">
+                        <h3 class="text-white font-semibold mb-1 flex items-center gap-2">
+                            <i data-lucide="shield-check" class="w-4 h-4 text-indigo-400"></i>
+                            Email Privacy Cleanup
+                        </h3>
+                        <p class="text-slate-400 text-xs">Remove email addresses older versions of the site stored in public reviewer profiles and reviews.</p>
+                    </a>
                 </div>
             </div>
 
